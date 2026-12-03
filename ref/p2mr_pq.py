@@ -6,9 +6,9 @@ BIP: "Post-Quantum Signature Opcode for P2MR (v1: ML-DSA-44)".
   !!! NOT PRODUCTION CODE. NOT AUDITED. Pure-Python (not constant-time). !!!
 
 This tool exists to (a) exercise the opcode semantics described in the BIP and
-(b) generate Known-Answer Test (KAT) vectors so reviewers can run them. A real
-consensus implementation must be C++ in Bitcoin Core, constant-time, and
-independently reviewed.
+(b) generate / re-check Known-Answer Test (KAT) vectors so reviewers can run
+them. A real consensus implementation must be C++ in Bitcoin Core,
+constant-time, and independently reviewed.
 
 Opcode semantics modelled (see BIP):
   1. len(pk) == 1312 and len(sig) == 2420 and len(sighash) == 32
@@ -32,7 +32,7 @@ from pathlib import Path
 
 from dilithium_py.ml_dsa import ML_DSA_44
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 SCHEME = "ML-DSA-44"
 SCHEME_ID = 0x01
 PK_LEN = 1312
@@ -86,6 +86,35 @@ def _attempt(fn) -> dict:
         return {"accepted": False, "structural_error": str(exc)}
 
 
+def _negatives(pk: bytes, sig: bytes, ph: bytes, sighash: bytes) -> dict:
+    """Every negative case, computed by actually running the verifier.
+
+    Deterministic given (pk, sig, ph, sighash), so it can be reused to re-check
+    a stored KAT file.
+    """
+    bad_sig = bytearray(sig)
+    bad_sig[0] ^= 0x01
+    bad_pk = bytearray(pk)
+    bad_pk[0] ^= 0x01
+    wrong_ph = bytearray(ph)
+    wrong_ph[0] ^= 0x01
+    wrong_sh = bytearray(sighash)
+    wrong_sh[0] ^= 0x01
+    raw_ph = hashlib.sha256(pk).digest()  # BAD: no domain separation
+
+    return {
+        "tampered_sig": _attempt(lambda: verify_opcode(pk, bytes(bad_sig), ph, sighash)),
+        "tampered_pk": _attempt(lambda: verify_opcode(bytes(bad_pk), sig, ph, sighash)),
+        "wrong_pk_hash": _attempt(lambda: verify_opcode(pk, sig, bytes(wrong_ph), sighash)),
+        "raw_sha256_pk_hash": _attempt(lambda: verify_opcode(pk, sig, raw_ph, sighash)),
+        "wrong_sighash": _attempt(lambda: verify_opcode(pk, sig, ph, bytes(wrong_sh))),
+        "wrong_ctx": _attempt(lambda: verify_opcode(pk, sig, ph, sighash, ctx=b"P2MR-PQ/v1-wrong")),
+        "short_pk": _attempt(lambda: verify_opcode(pk[:-1], sig, ph, sighash)),
+        "short_sig": _attempt(lambda: verify_opcode(pk, sig[:-1], ph, sighash)),
+        "short_sighash": _attempt(lambda: verify_opcode(pk, sig, ph, sighash[:-1])),
+    }
+
+
 def _seed(seed_hex: str | None) -> None:
     if not seed_hex:
         return
@@ -104,16 +133,6 @@ def gen_vectors(n: int, seed_hex: str | None = None) -> list[dict]:
         sighash = hashlib.sha256(b"P2MR-PQ/v1/kat-msg" + i.to_bytes(4, "big")).digest()
         sig = ML_DSA_44.sign(sk, sighash, ctx=CTX, deterministic=True)
         ph = pk_hash(pk)
-
-        bad_sig = bytearray(sig)
-        bad_sig[0] ^= 0x01
-        bad_pk = bytearray(pk)
-        bad_pk[0] ^= 0x01
-        wrong_ph = bytearray(ph)
-        wrong_ph[0] ^= 0x01
-        wrong_sh = bytearray(sighash)
-        wrong_sh[0] ^= 0x01
-
         out.append({
             "id": f"p2mr-pq-v1-{i:04d}",
             "scheme": SCHEME,
@@ -127,17 +146,31 @@ def gen_vectors(n: int, seed_hex: str | None = None) -> list[dict]:
             "sig_hex": sig.hex(),
             "pk_hash_hex": ph.hex(),
             "expected_valid": verify_opcode(pk, sig, ph, sighash),
-            "negative_cases": {
-                "tampered_sig": _attempt(lambda: verify_opcode(pk, bytes(bad_sig), ph, sighash)),
-                "tampered_pk": _attempt(lambda: verify_opcode(bytes(bad_pk), sig, ph, sighash)),
-                "wrong_pk_hash": _attempt(lambda: verify_opcode(pk, sig, bytes(wrong_ph), sighash)),
-                "wrong_sighash": _attempt(lambda: verify_opcode(pk, sig, ph, bytes(wrong_sh))),
-                "wrong_ctx": _attempt(lambda: verify_opcode(pk, sig, ph, sighash, ctx=b"P2MR-PQ/v1-wrong")),
-                "short_pk": _attempt(lambda: verify_opcode(pk[:-1], sig, ph, sighash)),
-                "short_sig": _attempt(lambda: verify_opcode(pk, sig[:-1], ph, sighash)),
-            },
+            "negative_cases": _negatives(pk, sig, ph, sighash),
         })
     return out
+
+
+def check_vectors(path: str) -> int:
+    """Re-verify a stored KAT file: positive result and every negative case."""
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    vecs = doc.get("vectors", [])
+    ok = True
+    for v in vecs:
+        pk = bytes.fromhex(v["pk_hex"])
+        sig = bytes.fromhex(v["sig_hex"])
+        ph = bytes.fromhex(v["pk_hash_hex"])
+        sh = bytes.fromhex(v["sighash_hex"])
+        row_ok = bool(verify_opcode(pk, sig, ph, sh)) == bool(v["expected_valid"])
+        got = _negatives(pk, sig, ph, sh)
+        for name, res in got.items():
+            exp = v.get("negative_cases", {}).get(name)
+            if exp is None or bool(res.get("accepted")) != bool(exp.get("accepted")):
+                row_ok = False
+        ok = ok and row_ok
+        print(f"[{'OK' if row_ok else 'FAIL'}] {v['id']}")
+    print("CHECK-VECTORS", "PASS" if ok else "FAIL", f"({len(vecs)} vectors)")
+    return 0 if ok else 1
 
 
 def selftest() -> int:
@@ -151,11 +184,13 @@ def selftest() -> int:
     wrong_ph[0] ^= 0x01
     wrong_sh = bytearray(sighash)
     wrong_sh[0] ^= 0x01
+    raw_ph = hashlib.sha256(pk).digest()
 
     results: list[tuple[str, bool, bool]] = [
         ("valid_accepted", verify_opcode(pk, sig, ph, sighash), True),
         ("tampered_sig_rejected", verify_opcode(pk, bytes(bad_sig), ph, sighash), False),
         ("wrong_pk_hash_rejected", verify_opcode(pk, sig, bytes(wrong_ph), sighash), False),
+        ("raw_sha256_pk_hash_rejected", verify_opcode(pk, sig, raw_ph, sighash), False),
         ("wrong_sighash_rejected", verify_opcode(pk, sig, ph, bytes(wrong_sh)), False),
         ("wrong_ctx_rejected", verify_opcode(pk, sig, ph, sighash, ctx=b"nope"), False),
     ]
@@ -187,9 +222,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("selftest", help="run positive/negative self-tests")
 
     pv = sub.add_parser("vectors", help="generate KAT vectors")
-    pv.add_argument("--n", type=int, default=4)
-    pv.add_argument("--seed", default=None, help="optional DRBG seed (hex)")
+    pv.add_argument("--n", type=int, default=8)
+    pv.add_argument("--seed", default=None, help="optional DRBG seed (hex, 48 bytes)")
     pv.add_argument("--out", required=True)
+
+    pc = sub.add_parser("check-vectors", help="re-verify a stored KAT file")
+    pc.add_argument("--file", required=True)
 
     pf = sub.add_parser("verify", help="verify a single vector from hex")
     pf.add_argument("--pk", required=True)
@@ -220,6 +258,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote {len(vecs)} vector(s) -> {out}")
         print(f"all expected_valid = {all_pos}; any negative accepted = {any_neg}")
         return 0 if (all_pos and not any_neg) else 2
+
+    if args.cmd == "check-vectors":
+        return check_vectors(args.file)
 
     if args.cmd == "verify":
         try:

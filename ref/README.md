@@ -1,4 +1,4 @@
-# P2MR PQ — reference verifier & KAT generator (v0.1.0)
+# P2MR PQ — reference verifier & KAT generator (v0.2.0)
 
 Reference implementation of the opcode semantics proposed in
 `bip-post-quantum-signature.mediawiki` (`OP_CHECKSIGPQ`, v1 = **ML-DSA-44**).
@@ -39,9 +39,13 @@ py -m pip install -r requirements.txt
 # positive + negative self-tests (exit 0 on PASS)
 py p2mr_pq.py selftest
 
-# generate KAT vectors (deterministic where the backend allows)
-py p2mr_pq.py vectors --n 4 --seed 000102030405060708090a0b0c0d0e0f \
+# generate KAT vectors (reproducible with a fixed 48-byte seed)
+py p2mr_pq.py vectors --n 8 \
+  --seed 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f \
   --out test-vectors/p2mr_pq_v1_kat.json
+
+# re-verify a stored KAT file (positive + every negative case)
+py p2mr_pq.py check-vectors --file test-vectors/p2mr_pq_v1_kat.json
 
 # verify a single vector supplied as hex
 py p2mr_pq.py verify \
@@ -52,7 +56,7 @@ py p2mr_pq.py verify \
 
 | File | Purpose |
 |---|---|
-| `p2mr_pq.py` | opcode semantics + `selftest` / `vectors` / `verify` CLI |
+| `p2mr_pq.py` | opcode semantics + `selftest` / `vectors` / `check-vectors` / `verify` CLI |
 | `requirements.txt` | pinned dependency (`dilithium-py==1.5.1`) |
 | `test-vectors/p2mr_pq_v1_kat.json` | generated KAT vectors |
 
@@ -60,11 +64,17 @@ py p2mr_pq.py verify \
 
 Each vector contains the valid input set (`pk`, `sig`, `pk_hash`, `sighash`,
 all hex) plus `expected_valid: true`, and a `negative_cases` object. Every
-negative case was produced by actually running the verifier, e.g.:
+negative case is produced by actually running the verifier:
 
 * `tampered_sig`, `tampered_pk`, `wrong_pk_hash`, `wrong_sighash`, `wrong_ctx`
   → `accepted: false`
-* `short_pk`, `short_sig` → `accepted: false` with a `structural_error`
+* `raw_sha256_pk_hash` → `accepted: false` (proves the domain-separated
+  `pk_hash` matters; a bare `SHA256(pk)` is rejected)
+* `short_pk`, `short_sig`, `short_sighash` → `accepted: false` with a
+  `structural_error`
+
+`check-vectors` recomputes all of the above from the stored `pk`/`sig`/`sighash`
+and fails if any expectation does not hold.
 
 ## Before this can be a real BIP artifact
 

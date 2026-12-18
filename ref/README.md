@@ -76,6 +76,15 @@ negative case is produced by actually running the verifier:
 `check-vectors` recomputes all of the above from the stored `pk`/`sig`/`sighash`
 and fails if any expectation does not hold.
 
+## Cross-implementation checks
+
+- `dilithium-py` 1.5.1 — generated the vectors (KAT).
+- Rust `fips204` 0.5.0 — re-verified all 8 vectors + 9 negative cases
+  (`crosscheck/`).
+- OpenSSL 3.6.4 (macOS arm64), checked independently by `@Blackcoin-Dev` on
+  the Darky repo issue: all 8 signatures verify and all 8 `pk_hash`
+  commitments match.
+
 ## Before this can be a real BIP artifact
 
 1. Port the opcode logic into a Bitcoin Core reference PR (C++, constant-time).

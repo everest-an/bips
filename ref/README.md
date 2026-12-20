@@ -83,7 +83,8 @@ and fails if any expectation does not hold.
   (`crosscheck/`).
 - OpenSSL 3.6.4 (macOS arm64), checked independently by `@Blackcoin-Dev` on
   the Darky repo issue: all 8 signatures verify and all 8 `pk_hash`
-  commitments match.
+  commitments match. Reproduce it with `verify_openssl.py` / `openssl-verify.md`
+  (needs OpenSSL 3.5+).
 
 ## Before this can be a real BIP artifact
 

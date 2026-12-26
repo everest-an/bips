@@ -117,10 +117,14 @@ script-tree root, then execute `leaf_script` with initial stack `[sig, pk]`.
 Execution pushes `pk_hash`, then `OP_CHECKSIGPQ` pops `pk_hash`, `pk`, `sig` and
 performs the checks above.
 
-Tapscript witness elements are bounded by transaction weight rather than the
-legacy 520-byte script-push limit; a 1312-byte public key and 2420-byte
-signature are valid witness elements. Implementations MUST confirm the exact
-stack-element limits against BIP-141 and BIP-342 before activation.
+BIP-342 keeps the 520-byte maximum stack element size for the initial stack as
+well. Because this opcode is defined from an OP_SUCCESS value, the soft fork
+that activates it also raises the per-element limit for the elements consumed
+by OP_CHECKSIGPQ: the 1312-byte public key and the 2420-byte signature are
+accepted as single stack elements, with their exact lengths enforced by the
+opcode itself. Implementations MUST apply the raised limit only to this
+opcode's stack inputs and MUST confirm the interaction with the BIP-141/BIP-342
+resource limits before activation.
 
 === Sighash ===
 

@@ -226,6 +226,30 @@ output for different spend sizes. This BIP does not take a position on those;
 it composes with BIP-360, which is the P2MR direction. If the community
 prefers a different container, the opcode definition here is still reusable.
 
+=== Related work and prior art ===
+
+Post-quantum signature schemes are not merely theoretical. Abelian
+(https://www.pqabelian.io/), a privacy-focused proof-of-work chain launched in
+2022, has used lattice-based cryptography since genesis: a Dilithium-derived
+signature scheme with CryptoNote-style key derivation (using a Kyber-style KEM),
+lattice-based commitments and range proofs, and a lattice-based linkable ring
+signature for origin hiding (PQRingCT, building on the ESORICS 2019 construction
+of Liu, Nguyen, Yang, Wang and Wong; https://doi.org/10.1007/978-3-030-29959-0_35).
+Its consensus is hash-based proof of work. This shows that lattice signature
+verification can run on a live chain, but it is not a drop-in fit for Bitcoin:
+the scheme uses custom, pre-FIPS 204 ("Dilithium-inspired") parameters with a
+key-derivation tweak that enlarges the secret norm bound, and its privacy layer
+(ring signatures, stealth addresses, range proofs) is not needed for P2MR and
+would add substantial witness size and verification cost.
+
+This proposal deliberately takes the standardized, minimal path: FIPS 204
+ML-DSA-44 as the signature primitive, no privacy layer, exact length checks, and
+one verification per input. Abelian's deployment is cited as operational prior
+art for lattice-signature feasibility, not as an endorsement of its parameter
+set or privacy design. Concurrent Bitcoin work explores other P2MR +
+post-quantum signature designs; this BIP differs in using a finalized FIPS 204
+parameter set (ML-DSA-44) behind a 34-byte `H(pk)` leaf.
+
 == Backward compatibility ==
 
 This is a soft fork: `OP_CHECKSIGPQ` reuses an OP_SUCCESS opcode, so before
